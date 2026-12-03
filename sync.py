@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Sync the melt value of a physical precious metals stack into an Actual Budget off-budget account.
+"""Sync the melt value of a physical precious metals stack into Actual Budget, one off-budget account per metal.
 
 Each run:
   1. Reads your holdings from holdings.yml and totals the fine troy ounces of each metal.
   2. Fetches live spot prices from gold-api.com (free, no API key).
-  3. Opens the Actual budget and finds (or creates) an off-budget tracking account.
-  4. Posts one "market value adjustment" transaction for the difference between
-     the stack's current value and the account's balance in Actual.
+  3. Opens the Actual budget and finds (or creates) one off-budget account per metal.
+  4. Posts a "market value adjustment" transaction in each account for the difference between
+     that metal's current value and the account's balance in Actual.
 
 Run it on a schedule (cron/launchd) to build up a net worth history in Actual.
 """
@@ -169,26 +169,67 @@ def spot_price(metal: str) -> Decimal:
     return price
 
 
-def stack_value(ounces: dict[str, Decimal]) -> tuple[Decimal, dict[str, str]]:
-    """Return (total, per-metal description) of the stack's melt value in USD."""
-    total = Decimal(0)
-    detail = {}
+def metal_values(ounces: dict[str, Decimal]) -> dict[str, tuple[Decimal, str]]:
+    """Return {metal: (melt value in USD, description)} for each metal held."""
+    values = {}
     for metal, oz in ounces.items():
         price = spot_price(metal)
         value = to_money(oz * price)
-        total += value
-        detail[metal] = f"{oz:,.4f} ozt @ ${price:,.2f} = ${value:,.2f}"
-    return total, detail
+        values[metal] = (value, f"{oz:,.4f} ozt @ ${price:,.2f} = ${value:,.2f}")
+    return values
 
 
 # ------------------------------------------------------------------------------ Actual
 
 
-def sync_to_actual(value: Decimal, detail: dict[str, str], dry_run: bool) -> None:
-    account_name = env("ACTUAL_ACCOUNT", "Precious Metals")
-    payee = env("ACTUAL_PAYEE", "Precious Metals")
-    summary = "; ".join(f"{metal} {text}" for metal, text in detail.items())
+def account_name_for(metal: str) -> str:
+    """Account name for a metal: ACTUAL_ACCOUNT_<METAL>, else ACTUAL_ACCOUNT_FORMAT (default "{Metal}")."""
+    override = env(f"ACTUAL_ACCOUNT_{metal.upper()}")
+    if override:
+        return override
+    return env("ACTUAL_ACCOUNT_FORMAT", "{Metal}").format(metal=metal, Metal=metal.capitalize())
 
+
+def sync_account(actual: Actual, metal: str, value: Decimal, note: str, held: dict, dry_run: bool) -> bool:
+    """Bring one metal's account to `value`. Returns True if anything was (or would be) written."""
+    account_name = account_name_for(metal)
+    account = get_account(actual.session, account_name)
+
+    if account is None:
+        if value <= 0:
+            return False  # never held it and still don't: no account needed
+        log.info("[%s] Creating off-budget account %r with balance $%s", metal, account_name, f"{value:,.2f}")
+        if not dry_run:
+            create_account(actual.session, account_name, initial_balance=value, off_budget=True)
+        return True
+
+    if not account.offbudget:
+        if metal not in held:
+            # Likely an unrelated account that happens to share the name (e.g. a "Platinum" card).
+            log.warning("[%s] Not holding any, and %r is ON budget; leaving it alone.", metal, account_name)
+            return False
+        log.warning("[%s] Account %r is ON budget; adjustments will affect your budget.", metal, account_name)
+
+    current = to_money(account.balance)
+    diff = value - current
+    log.info("[%s] %r: $%s -> $%s (diff %+.2f)",
+             metal, account_name, f"{current:,.2f}", f"{value:,.2f}", diff)
+    if abs(diff) < CENT:
+        return False
+    if not dry_run:
+        create_transaction(
+            actual.session,
+            date=dt.date.today(),
+            account=account,
+            payee=env("ACTUAL_PAYEE", "Precious Metals"),
+            notes=f"Market value adjustment ({note})",
+            amount=diff,
+            cleared=True,
+        )
+    return True
+
+
+def sync_to_actual(values: dict[str, tuple[Decimal, str]], dry_run: bool) -> None:
     with Actual(
         base_url=env("ACTUAL_URL", required=True),
         password=env("ACTUAL_PASSWORD", required=True),
@@ -196,42 +237,19 @@ def sync_to_actual(value: Decimal, detail: dict[str, str], dry_run: bool) -> Non
         encryption_password=env("ACTUAL_ENCRYPTION_PASSWORD") or None,
         data_dir=env("ACTUAL_DATA_DIR") or None,
     ) as actual:
-        account = get_account(actual.session, account_name)
+        changed = False
+        for metal in METALS:
+            # Metals no longer held sync to $0, so a sold-out metal's account doesn't go stale.
+            value, note = values.get(metal, (Decimal(0), "0 ozt held"))
+            changed |= sync_account(actual, metal, value, note, values, dry_run)
 
-        if account is None:
-            log.info("Creating off-budget account %r with balance $%s", account_name, f"{value:,.2f}")
-            if dry_run:
-                return
-            create_account(actual.session, account_name, initial_balance=value, off_budget=True)
-            actual.commit()
-            return
-
-        if not account.offbudget:
-            log.warning("Account %r is ON budget; adjustments will affect your budget.", account_name)
-
-        current = to_money(account.balance)
-        diff = value - current
-        log.info("Actual balance $%s -> stack value $%s (diff %+.2f)",
-                 f"{current:,.2f}", f"{value:,.2f}", diff)
-
-        if abs(diff) < CENT:
+        if not changed:
             log.info("Already in sync; nothing to do.")
-            return
-        if dry_run:
-            log.info("Dry run: not writing adjustment.")
-            return
-
-        create_transaction(
-            actual.session,
-            date=dt.date.today(),
-            account=account,
-            payee=payee,
-            notes=f"Market value adjustment ({summary})",
-            amount=diff,
-            cleared=True,
-        )
-        actual.commit()
-        log.info("Posted adjustment of %+.2f", diff)
+        elif dry_run:
+            log.info("Dry run: nothing written.")
+        else:
+            actual.commit()
+            log.info("Committed changes to Actual.")
 
 
 # -------------------------------------------------------------------------------- main
@@ -255,7 +273,7 @@ def main() -> None:
     holdings = load_holdings(Path(env("HOLDINGS_FILE", str(here / "holdings.yml"))))
     ounces = total_ozt(holdings)
     if not ounces:
-        sys.exit("No holdings with a positive quantity; nothing to value.")
+        log.warning("No holdings with a positive quantity; existing metal accounts will go to $0.")
 
     actual_host = None
     if not args.value_only:
@@ -265,16 +283,16 @@ def main() -> None:
 
     # Phase 1: price API only.
     allow_only(PRICE_API_HOST)
-    value, detail = stack_value(ounces)
-    for metal, text in detail.items():
+    values = metal_values(ounces)
+    for metal, (_, text) in values.items():
         log.info("%s: %s", metal.capitalize(), text)
-    log.info("Stack total: $%s", f"{value:,.2f}")
+    log.info("Stack total: $%s", f"{sum((v for v, _ in values.values()), Decimal(0)):,.2f}")
     if args.value_only:
         return
 
     # Phase 2: Actual only.
     allow_only(actual_host)
-    sync_to_actual(value, detail, args.dry_run)
+    sync_to_actual(values, args.dry_run)
 
 
 if __name__ == "__main__":

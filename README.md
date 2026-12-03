@@ -1,12 +1,12 @@
 # actual-metals
 
 Tracks the value of a physical precious metals stack (gold, silver, platinum, palladium)
-in an Actual Budget **off-budget** account, using live spot prices.
+in Actual Budget using live spot prices, with one **off-budget** account per metal.
 
 Each run totals the fine troy ounces in `holdings.yml` and multiplies them by the live spot price
 from [gold-api.com](https://gold-api.com), which is free and needs no API key.
-It compares that value with the account balance in Actual and posts one cleared
-"Market value adjustment" transaction for the difference. Over time, Actual's net worth report
+For each metal, it compares that value with the metal's account balance in Actual and posts one
+cleared "Market value adjustment" transaction for the difference. Over time, Actual's net worth report
 builds up a history from these adjustments.
 
 ## Setup
@@ -25,8 +25,14 @@ chmod 600 .env
 .venv/bin/python sync.py                # create the account / post the adjustment
 ```
 
-The first real run creates the off-budget account `Precious Metals` with its starting balance.
-If an account with that name already exists, the script uses it instead.
+The first real run creates an off-budget account for each metal you hold (`Gold`, `Silver`,
+`Platinum`, `Palladium`), each with its starting balance. If an account with that name already
+exists, the script uses it instead. To rename the accounts, set `ACTUAL_ACCOUNT_FORMAT` (for example
+`{Metal} Bullion`) or a per-metal override such as `ACTUAL_ACCOUNT_GOLD` in `.env`.
+
+If you sell all of a metal, its account is adjusted down to $0 rather than left at the old value.
+This only applies to off-budget accounts, so an unrelated on-budget account with the same name
+(such as a "Platinum" credit card) is never touched.
 
 ## Holdings
 
@@ -54,6 +60,6 @@ cron (every 4 hours):
   has no public API, so the script uses gold-api.com instead.
 - The network is limited to an allowlist: first only `api.gold-api.com`, then only your
   `ACTUAL_URL` host.
-- Each run posts at most one transaction, and posts none when the balances already match.
+- Each run posts at most one transaction per account, and posts none when the balances already match.
   Running it often is safe, but every price change produces its own adjustment.
 - If you edit the account by hand in Actual, the next run fixes the difference.

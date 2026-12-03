@@ -3,3 +3,7 @@
 __pycache__/
 holdings.yml
 sync.log
+*.swp
+*.swo
+*~
+.DS_Store
