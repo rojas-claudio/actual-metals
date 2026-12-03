@@ -1,0 +1,3 @@
+actualpy==0.23.0
+python-dotenv==1.2.4
+PyYAML==6.0.3

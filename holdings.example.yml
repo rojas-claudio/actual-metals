@@ -1,0 +1,37 @@
+# Copy to holdings.yml (git-ignored) and list what you own.
+#
+# Each item:
+#   name:      anything descriptive
+#   metal:     gold | silver | platinum | palladium
+#   quantity:  number of pieces (default 1)
+#   weight:    weight of ONE piece
+#   unit:      ozt (troy ounces, default) | oz (same as ozt) | g | kg
+#   purity:    fineness, 0-1 (default 1). Leave it at 1 when `weight` is already the
+#              fine metal content, as stamped on most bullion ("1 OZ FINE SILVER").
+#              Set it when `weight` is the gross weight, e.g. 90% junk silver.
+#
+# The value is melt value: total fine troy ounces x live spot price (gold-api.com).
+
+holdings:
+  - name: American Silver Eagle 1 oz
+    metal: silver
+    quantity: 20
+    weight: 1
+
+  - name: American Gold Eagle 1/10 oz
+    metal: gold
+    quantity: 2
+    weight: 0.1
+
+  - name: PAMP Suisse 10 g gold bar
+    metal: gold
+    weight: 10
+    unit: g
+    purity: 0.9999
+
+  - name: Pre-1965 Washington quarters (90% silver, 6.25 g each)
+    metal: silver
+    quantity: 40
+    weight: 6.25
+    unit: g
+    purity: 0.9
