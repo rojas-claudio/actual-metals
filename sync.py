@@ -83,7 +83,8 @@ socket.getaddrinfo = _guarded_getaddrinfo  # active from import time; empty list
 
 
 def env(name: str, default: str | None = None, required: bool = False) -> str | None:
-    value = os.getenv(name, default)
+    # Treat a blank value (e.g. `HOLDINGS_FILE=` copied from .env.example) the same as unset.
+    value = os.getenv(name, "").strip() or default
     if required and not value:
         sys.exit(f"Missing required environment variable: {name}")
     return value
