@@ -1,4 +1,4 @@
-# actual-apmex
+# actual-metals
 
 Tracks the value of a physical precious metals stack (gold, silver, platinum, palladium)
 in an Actual Budget **off-budget** account, using live spot prices.

@@ -31,7 +31,7 @@ from actual import Actual
 from actual.queries import create_account, create_transaction, get_account
 from dotenv import load_dotenv
 
-log = logging.getLogger("actual-apmex")
+log = logging.getLogger("actual-metals")
 CENT = Decimal("0.01")
 
 PRICE_API_HOST = "api.gold-api.com"
@@ -159,7 +159,7 @@ def total_ozt(holdings: list[Holding]) -> dict[str, Decimal]:
 def spot_price(metal: str) -> Decimal:
     """Current USD spot price per troy ounce from gold-api.com."""
     url = PRICE_API_URL.format(symbol=METALS[metal])
-    req = urllib.request.Request(url, headers={"User-Agent": "actual-apmex/1.0", "Accept": "application/json"})
+    req = urllib.request.Request(url, headers={"User-Agent": "actual-metals/1.0", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=20) as resp:
         data = json.load(resp)
     price = Decimal(str(data.get("price") or 0))
